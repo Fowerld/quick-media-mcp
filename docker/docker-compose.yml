@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  recorder:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: quick-media-recorder
+    environment:
+      - DISPLAY=:99
+      - RESOLUTION=3840x2160x24
+    volumes:
+      - ./recordings:/recordings
+      - ./downloads:/home/recorder/Downloads
+    ports:
+      - "6080:6080"   # noVNC web interface
+      - "5900:5900"   # VNC direct
+      - "9222:9222"   # Chrome DevTools Protocol
+    # GPU support (uncomment for NVIDIA)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    shm_size: '2gb'
+    restart: unless-stopped
+
+  # Lightweight version for 1080p (less resources)
+  recorder-1080p:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: quick-media-recorder-1080p
+    environment:
+      - DISPLAY=:99
+      - RESOLUTION=1920x1080x24
+    volumes:
+      - ./recordings:/recordings
+      - ./downloads:/home/recorder/Downloads
+    ports:
+      - "6081:6080"
+      - "5901:5900"
+      - "9223:9222"
+    shm_size: '1gb'
+    profiles:
+      - light
+    restart: unless-stopped
