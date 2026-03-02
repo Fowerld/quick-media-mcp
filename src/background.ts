@@ -367,13 +367,12 @@ let mcpSocket: WebSocket | null = null;
 let mcpReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let mcpModeEnabled = false;
 
-interface MCPCaptureRequest {
-  type: 'capture';
+interface MCPScreenshotRequest {
+  type: 'screenshot';
   id: string;
-  mode: 'visible' | 'area';
   format: 'png' | 'jpeg' | 'webp' | 'gif';
-  area?: { x: number; y: number; width: number; height: number };
   quality?: number;
+  resolution?: 'auto' | '720p' | '1080p' | '4k';
 }
 
 function connectToMCP(): void {
@@ -389,20 +388,26 @@ function connectToMCP(): void {
     mcpSocket = new WebSocket(MCP_WS_URL);
 
     mcpSocket.onopen = () => {
-      console.log('[MCP] Connected to MCP server');
+      console.log('[MCP] Connected to quick-media-mcp server');
       if (mcpReconnectTimer) {
         clearTimeout(mcpReconnectTimer);
         mcpReconnectTimer = null;
       }
+      // Register with the unified MCP server
+      mcpSocket?.send(JSON.stringify({
+        type: 'register',
+        name: 'quick-screenshot',
+        capabilities: { screenshot: true, video: false },
+      }));
       updateMCPBadge(true);
     };
 
     mcpSocket.onmessage = async (event) => {
       try {
-        const request = JSON.parse(event.data) as MCPCaptureRequest;
-        if (request.type === 'capture') {
+        const request = JSON.parse(event.data) as MCPScreenshotRequest;
+        if (request.type === 'screenshot') {
           resetInactivityTimer();
-          await handleMCPCapture(request);
+          await handleMCPScreenshot(request);
         }
       } catch (e) {
         console.error('[MCP] Failed to handle message:', e);
@@ -548,7 +553,7 @@ chrome.runtime.onInstalled.addListener(() => {
   updateContextMenu();
 });
 
-async function handleMCPCapture(request: MCPCaptureRequest): Promise<void> {
+async function handleMCPScreenshot(request: MCPScreenshotRequest): Promise<void> {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) {
@@ -560,38 +565,21 @@ async function handleMCPCapture(request: MCPCaptureRequest): Promise<void> {
     const format = request.format || settings.defaultFormat;
     const quality = request.quality || settings.jpegQuality;
 
-    let path: string | null = null;
+    // Capture visible tab
+    const captureFormat = format === 'jpeg' ? 'jpeg' : 'png';
+    const dataUrl = await chrome.tabs.captureVisibleTab({
+      format: captureFormat,
+      quality,
+    });
 
-    if (request.mode === 'area' && request.area) {
-      // Area capture
-      const dataUrl = await chrome.tabs.captureVisibleTab({ format: 'png' });
-      const croppedDataUrl = await cropImage(dataUrl, request.area);
-
-      let finalDataUrl = croppedDataUrl;
-      if (format === 'jpeg' || format === 'webp') {
-        finalDataUrl = await convertFormat(croppedDataUrl, format, quality);
-      } else if (format === 'gif') {
-        finalDataUrl = await convertToGif(croppedDataUrl);
-      }
-
-      path = await saveAndGetPath(finalDataUrl, format);
-    } else {
-      // Visible capture
-      const captureFormat = format === 'jpeg' ? 'jpeg' : 'png';
-      const dataUrl = await chrome.tabs.captureVisibleTab({
-        format: captureFormat,
-        quality,
-      });
-
-      let finalDataUrl = dataUrl;
-      if (format === 'gif') {
-        finalDataUrl = await convertToGif(dataUrl);
-      } else if (format === 'webp') {
-        finalDataUrl = await convertFormat(dataUrl, 'webp', quality);
-      }
-
-      path = await saveAndGetPath(finalDataUrl, format);
+    let finalDataUrl = dataUrl;
+    if (format === 'gif') {
+      finalDataUrl = await convertToGif(dataUrl);
+    } else if (format === 'webp') {
+      finalDataUrl = await convertFormat(dataUrl, 'webp', quality);
     }
+
+    const path = await saveAndGetPath(finalDataUrl, format);
 
     if (path) {
       sendMCPResponse(request.id, true, path);
