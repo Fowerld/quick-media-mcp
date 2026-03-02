@@ -1,0 +1,26 @@
+{
+  "name": "mcp-chrome-video",
+  "version": "0.1.0",
+  "description": "Screen recording extension with MCP integration for Claude",
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.config.js",
+    "watch": "node esbuild.config.js --watch",
+    "clean": "rm -rf dist",
+    "release": "node scripts/release.js"
+  },
+  "keywords": [
+    "chrome-extension",
+    "screen-recording",
+    "video",
+    "mcp"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.27.3",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {}
+}
