@@ -28,22 +28,15 @@ async function startRecording(streamId: string, format: string, framerate: numbe
     currentFormat = format;
     recordedChunks = [];
 
-    // Get the stream from the tab
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        mandatory: {
-          chromeMediaSource: 'tab',
-          chromeMediaSourceId: streamId,
-        },
-      },
+    // Get the stream - use getDisplayMedia for cursor visibility
+    // Note: This will show a picker dialog to the user
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      audio: true,
       video: {
-        mandatory: {
-          chromeMediaSource: 'tab',
-          chromeMediaSourceId: streamId,
-          maxFrameRate: framerate,
-        },
+        cursor: 'always',
+        frameRate: framerate,
       },
-    } as MediaStreamConstraints);
+    } as DisplayMediaStreamOptions);
 
     // Determine mime type
     const mimeType = getMimeType(format);
