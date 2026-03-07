@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnM+7zEoKDeq7YsisX7l4GhpgKv0kLu8eHi1oWGjeNyVBsc0vUKPdg4FkrsIVtQTsR4QHLxyTVbw7Z0GY0ugKW/VXge6JlrmjAjKG9faP48PFDBe/M8m++70kjq9AZeHyC1NiGlFffpc+hnBQl4x1aAQDNCrxzoRtAG4JAil4DWWGbx4zBkfaqQ5LoPV17zI3yi6U1As8mahEQfNEVzjyEBZVE0nmtLs/qXpOS9iyLCqScWe5AnOvlJHbIa0mjNjTGDewEC9I5jnilQCVOrGR2coIsFe2TKJJYjPdrVrwgUBNFeERoikaweVUf+5Kxd0wOmtwf2znrrViNApN39KuoQIDAQAB",
   "description": "Screen recording with MCP integration for Claude",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws://localhost:9876"
+  },
   "permissions": [
     "tabs",
     "downloads",

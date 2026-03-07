@@ -1,50 +1,107 @@
 // Offscreen document for video recording
 // Service workers can't use MediaRecorder, so we do it here
 
+import { convertWebMToMP4, convertWebMToGIF, preloadFFmpeg } from './converter';
+
 let mediaRecorder: MediaRecorder | null = null;
 let recordedChunks: Blob[] = [];
-let currentFormat = 'webm';
+let requestedFormat = 'webm';
+let recordingFps = 60;
 
 console.log('[Offscreen] Document loaded');
 
+// Preload FFmpeg in background for faster first conversion
+preloadFFmpeg();
+
 chrome.runtime.onMessage.addListener((message) => {
-  console.log('[Offscreen] Received message:', message);
+  console.log('[Offscreen] Received message:', message.type);
 
   if (message.target !== 'offscreen') {
     return;
   }
 
   if (message.type === 'start-recording') {
-    console.log('[Offscreen] Starting recording...');
-    startRecording(message.streamId, message.format, message.framerate);
+    startRecording(message.format || 'webm', message.framerate || 60, message.bitrate || 6000000, message.resolution || 'native', message.mic || false);
   } else if (message.type === 'stop-recording') {
-    console.log('[Offscreen] Stopping recording...');
     stopRecording();
   }
 });
 
-async function startRecording(streamId: string, format: string, framerate: number): Promise<void> {
+let micStream: MediaStream | null = null;
+let audioContext: AudioContext | null = null;
+
+async function startRecording(format: string, framerate: number, bitrate: number, resolution: string = 'native', mic: boolean = false): Promise<void> {
   try {
-    currentFormat = format;
+    requestedFormat = format;
+    recordingFps = framerate;
     recordedChunks = [];
 
-    // Get the stream - use getDisplayMedia for cursor visibility
-    // Note: This will show a picker dialog to the user
-    const stream = await navigator.mediaDevices.getDisplayMedia({
+    console.log(`[Offscreen] Starting recording, format: ${format}, fps: ${framerate}, resolution: ${resolution}, mic: ${mic}`);
+
+    const videoConstraints: MediaTrackConstraints & { cursor: string } = {
+      cursor: 'always',
+      frameRate: framerate,
+    };
+    if (resolution !== 'native') {
+      const height = parseInt(resolution, 10);
+      videoConstraints.height = { ideal: height };
+      videoConstraints.width = { ideal: Math.round(height * (16 / 9)) };
+    }
+
+    // Always record in WebM (native), convert to MP4/GIF after if needed
+    const displayStream = await navigator.mediaDevices.getDisplayMedia({
       audio: true,
-      video: {
-        cursor: 'always',
-        frameRate: framerate,
-      },
+      video: videoConstraints,
     } as DisplayMediaStreamOptions);
 
-    // Determine mime type
-    const mimeType = getMimeType(format);
+    // Mix microphone audio if requested
+    let stream: MediaStream;
+    if (mic) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioContext = new AudioContext();
+        // Resume in case AudioContext starts suspended (no direct user gesture in offscreen)
+        if (audioContext.state === 'suspended') {
+          await audioContext.resume();
+        }
+        const dest = audioContext.createMediaStreamDestination();
 
-    // Create MediaRecorder
+        // Add display audio tracks if present
+        const displayAudioTracks = displayStream.getAudioTracks();
+        console.log('[Offscreen] Display audio tracks:', displayAudioTracks.length);
+        if (displayAudioTracks.length > 0) {
+          const displaySource = audioContext.createMediaStreamSource(
+            new MediaStream(displayAudioTracks)
+          );
+          displaySource.connect(dest);
+        }
+
+        // Add mic audio
+        const micSource = audioContext.createMediaStreamSource(micStream);
+        micSource.connect(dest);
+
+        // Combine video from display + mixed audio
+        stream = new MediaStream([
+          ...displayStream.getVideoTracks(),
+          ...dest.stream.getAudioTracks(),
+        ]);
+        console.log('[Offscreen] Mic mixed into audio stream, audio tracks:', stream.getAudioTracks().length);
+      } catch (e) {
+        console.warn('[Offscreen] Mic access denied, recording without mic:', e);
+        stream = displayStream;
+      }
+    } else {
+      stream = displayStream;
+    }
+
+    console.log('[Offscreen] Final stream - video tracks:', stream.getVideoTracks().length, 'audio tracks:', stream.getAudioTracks().length);
+
+    const mimeType = getMimeTypeForFormat(format);
+    console.log('[Offscreen] Using mime type:', mimeType, 'bitrate:', bitrate);
+
     mediaRecorder = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: 12000000, // 12 Mbps for good quality
+      videoBitsPerSecond: bitrate,
     });
 
     mediaRecorder.ondataavailable = (event) => {
@@ -54,63 +111,44 @@ async function startRecording(streamId: string, format: string, framerate: numbe
     };
 
     mediaRecorder.onstop = async () => {
-      console.log('[Offscreen] MediaRecorder stopped, chunks:', recordedChunks.length);
-      const blob = new Blob(recordedChunks, { type: mimeType });
-      console.log('[Offscreen] Blob created, size:', blob.size);
+      console.log('[Offscreen] Recording stopped, chunks:', recordedChunks.length);
 
       // Stop all tracks
       stream.getTracks().forEach((track) => track.stop());
-
-      // Save directly from offscreen using blob URL (no base64 conversion!)
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const filename = `recording-${timestamp}.${format === 'mp4' ? 'mp4' : 'webm'}`;
-      const blobUrl = URL.createObjectURL(blob);
-      console.log('[Offscreen] BlobURL created:', blobUrl);
-
-      try {
-        // chrome.downloads not available in offscreen, use <a> element
-        console.log('[Offscreen] Triggering download via <a> element...');
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-
-        console.log('[Offscreen] Download triggered:', filename);
-
-        // Cleanup after a delay
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-
-        chrome.runtime.sendMessage({
-          target: 'background',
-          type: 'recording-complete',
-          path: filename,
-          format: format === 'mp4' ? 'mp4' : 'webm',
-        });
-      } catch (e) {
-        console.error('[Offscreen] Download error:', e);
-        URL.revokeObjectURL(blobUrl);
-        chrome.runtime.sendMessage({
-          target: 'background',
-          type: 'recording-error',
-          error: e instanceof Error ? e.message : 'Download failed',
-        });
+      displayStream.getTracks().forEach((track) => track.stop());
+      if (micStream) {
+        micStream.getTracks().forEach((track) => track.stop());
+        micStream = null;
       }
+      if (audioContext) {
+        audioContext.close();
+        audioContext = null;
+      }
+
+      // Create WebM blob
+      const webmBlob = new Blob(recordedChunks, { type: mimeType });
+      console.log('[Offscreen] WebM blob size:', webmBlob.size);
+
+      if (requestedFormat === 'mp4' || requestedFormat === 'gif') {
+        await convertAndSave(webmBlob, requestedFormat, recordingFps);
+      } else {
+        await saveBlob(webmBlob, 'webm');
+      }
+
     };
 
     mediaRecorder.onerror = (event) => {
-      console.error('MediaRecorder error:', event);
+      console.error('[Offscreen] MediaRecorder error:', event);
       chrome.runtime.sendMessage({
         target: 'background',
         type: 'recording-error',
-        error: 'MediaRecorder error',
+        error: 'Recording failed',
       });
     };
 
-    // Start recording
-    mediaRecorder.start(1000); // Collect data every second
+    mediaRecorder.start(1000);
     console.log('[Offscreen] Recording started');
+
   } catch (e) {
     console.error('[Offscreen] Failed to start recording:', e);
     chrome.runtime.sendMessage({
@@ -124,52 +162,106 @@ async function startRecording(streamId: string, format: string, framerate: numbe
 function stopRecording(): void {
   if (mediaRecorder && mediaRecorder.state !== 'inactive') {
     mediaRecorder.stop();
-    console.log('[Offscreen] Recording stopped');
+    console.log('[Offscreen] Stop requested');
   }
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
+async function convertAndSave(webmBlob: Blob, targetFormat: string, fps: number = 60): Promise<void> {
+  console.log('[Offscreen] convertAndSave called, blob size:', webmBlob.size, 'target:', targetFormat, 'fps:', fps);
 
-function getDownloadPath(downloadId: number): Promise<string | null> {
-  return new Promise((resolve) => {
-    const listener = (delta: chrome.downloads.DownloadDelta) => {
-      if (delta.id === downloadId && delta.state?.current === 'complete') {
-        chrome.downloads.onChanged.removeListener(listener);
-        chrome.downloads.search({ id: downloadId }, (downloads) => {
-          resolve(downloads.length > 0 ? downloads[0].filename || null : null);
-        });
-      }
+  const formatLabel = targetFormat.toUpperCase();
+
+  try {
+    console.log('[Offscreen] Notifying background of conversion start');
+    chrome.runtime.sendMessage({
+      target: 'background',
+      type: 'conversion-progress',
+      phase: 'converting',
+      progress: 0,
+      message: `Converting to ${formatLabel}...`,
+    });
+
+    console.log(`[Offscreen] Calling convertWebM, target: ${targetFormat}...`);
+    const onProgress = (progress: { phase: string; progress?: number; message?: string }) => {
+      console.log('[Offscreen] Conversion progress:', progress);
+      chrome.runtime.sendMessage({
+        target: 'background',
+        type: 'conversion-progress',
+        ...progress,
+      });
     };
-    chrome.downloads.onChanged.addListener(listener);
-    setTimeout(() => {
-      chrome.downloads.onChanged.removeListener(listener);
-      resolve(null);
-    }, 60000); // 60s timeout for large files
-  });
+    const outputBlob = targetFormat === 'gif'
+      ? await convertWebMToGIF(webmBlob, fps, onProgress)
+      : await convertWebMToMP4(webmBlob, fps, onProgress);
+
+    console.log(`[Offscreen] Conversion complete, ${formatLabel} blob size:`, outputBlob.size);
+    await saveBlob(outputBlob, targetFormat);
+
+  } catch (e) {
+    console.error('[Offscreen] Conversion failed:', e);
+    chrome.runtime.sendMessage({
+      target: 'background',
+      type: 'conversion-error',
+      error: e instanceof Error ? e.message : 'Conversion failed',
+      fallback: true,
+    });
+    console.log('[Offscreen] Falling back to WebM');
+    await saveBlob(webmBlob, 'webm');
+  }
 }
 
-function getMimeType(format: string): string {
-  // Check browser support
-  const types = [
+async function saveBlob(blob: Blob, format: string): Promise<void> {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `recording-${timestamp}.${format}`;
+  const blobUrl = URL.createObjectURL(blob);
+
+  try {
+    console.log('[Offscreen] Triggering download:', filename);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+
+    chrome.runtime.sendMessage({
+      target: 'background',
+      type: 'recording-complete',
+      path: filename,
+      format,
+    });
+  } catch (e) {
+    console.error('[Offscreen] Download error:', e);
+    URL.revokeObjectURL(blobUrl);
+    chrome.runtime.sendMessage({
+      target: 'background',
+      type: 'recording-error',
+      error: e instanceof Error ? e.message : 'Download failed',
+    });
+  }
+}
+
+function getMimeTypeForFormat(format: string): string {
+  if (format === 'webm-vp8') {
+    const vp8 = 'video/webm;codecs=vp8,opus';
+    if (MediaRecorder.isTypeSupported(vp8)) {
+      return vp8;
+    }
+    console.warn('[Offscreen] VP8 not supported, falling back');
+  }
+
+  // MP4 and webm-vp9 both prefer VP9 for recording (MP4 converts after)
+  const preferred = [
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
     'video/webm',
-    'video/mp4',
   ];
-
-  for (const type of types) {
+  for (const type of preferred) {
     if (MediaRecorder.isTypeSupported(type)) {
-      console.log(`[Offscreen] Using mime type: ${type}`);
       return type;
     }
   }
-
   return 'video/webm';
 }
