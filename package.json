@@ -1,0 +1,18 @@
+{
+  "name": "quick-media-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server + Chrome extensions for screen recording and screenshots",
+  "workspaces": [
+    "packages/server",
+    "packages/chrome-video",
+    "packages/chrome-screenshot"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "build:server": "npm run build -w packages/server",
+    "build:video": "npm run build -w packages/chrome-video",
+    "build:screenshot": "npm run build -w packages/chrome-screenshot"
+  },
+  "license": "MIT"
+}
