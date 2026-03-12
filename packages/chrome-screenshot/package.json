@@ -1,0 +1,28 @@
+{
+  "name": "quick-screenshot",
+  "version": "0.2.0",
+  "description": "Lightning-fast screenshots with clipboard path for Claude",
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.config.js",
+    "watch": "node esbuild.config.js --watch",
+    "clean": "rm -rf dist",
+    "release": "node scripts/release.js"
+  },
+  "keywords": [
+    "chrome-extension",
+    "screenshot",
+    "clipboard"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.27.3",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "gifenc": "^1.0.3",
+    "zod": "^4.3.6"
+  }
+}
