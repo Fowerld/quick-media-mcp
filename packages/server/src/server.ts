@@ -201,26 +201,32 @@ export async function startServer(version: string): Promise<void> {
 
   // ==================== SCREENSHOT TOOLS ====================
 
-  server.tool(
+  // @ts-expect-error MCP SDK type recursion issue with TS 5.9 + Zod schemas
+  server.registerTool(
     "screenshot_capture",
-    "Capture a screenshot of the current browser tab",
     {
-      format: z
-        .enum(["png", "jpeg", "webp", "gif"])
-        .default("png")
-        .describe("Output format"),
-      quality: z
-        .number()
-        .min(1)
-        .max(100)
-        .default(92)
-        .describe("Quality for JPEG/WebP (1-100)"),
-      resolution: z
-        .enum(["auto", "720p", "1080p", "4k"])
-        .default("auto")
-        .describe("Capture resolution (auto = native viewport)"),
+      description: "Capture a screenshot of the current browser tab",
+      inputSchema: {
+        format: z
+          .enum(["png", "jpeg", "webp", "gif"])
+          .optional()
+          .describe("Output format (default: png)"),
+        quality: z
+          .number()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Quality for JPEG/WebP, 1-100 (default: 92)"),
+        resolution: z
+          .enum(["auto", "720p", "1080p", "4k"])
+          .optional()
+          .describe("Capture resolution (default: auto = native viewport)"),
+      },
     },
-    async ({ format, quality, resolution }) => {
+    async (params) => {
+      const format = params.format ?? "png";
+      const quality = params.quality ?? 92;
+      const resolution = params.resolution ?? "auto";
       const response = await bridge.sendRequest("screenshot", {
         type: "screenshot",
         format,
@@ -256,20 +262,25 @@ export async function startServer(version: string): Promise<void> {
 
   // ==================== VIDEO TOOLS ====================
 
-  server.tool(
+  // @ts-expect-error MCP SDK type recursion issue with TS 5.9 + Zod schemas
+  server.registerTool(
     "video_start",
-    "Start recording the current browser tab. Uses auto-detection for optimal settings.",
     {
-      resolution: z
-        .enum(["auto", "4k", "1440p", "1080p", "720p", "480p", "360p", "240p"])
-        .default("auto")
-        .describe("Recording resolution (auto = best for your system)"),
-      format: z
-        .enum(["mp4", "webm", "gif"])
-        .default("mp4")
-        .describe("Output format"),
+      description: "Start recording the current browser tab. Uses auto-detection for optimal settings.",
+      inputSchema: {
+        resolution: z
+          .enum(["auto", "4k", "1440p", "1080p", "720p", "480p", "360p", "240p"])
+          .optional()
+          .describe("Recording resolution (default: auto = best for your system)"),
+        format: z
+          .enum(["mp4", "webm", "gif"])
+          .optional()
+          .describe("Output format (default: mp4)"),
+      },
     },
-    async ({ resolution, format }) => {
+    async (params) => {
+      const resolution = params.resolution ?? "auto";
+      const format = params.format ?? "mp4";
       // Resolve "auto" to recommended resolution
       const actualResolution: ResolutionPreset = resolution === "auto"
         ? systemCaps.recommendedResolution
